@@ -8,16 +8,27 @@ DATA_DIR = HERE.parent / "data"
 def gen_ecommerce(n=2000):
     random.seed(42)
     products = [
-        "Wireless Bluetooth Headphones", "USB-C Charging Cable", "Laptop Stand Adjustable",
-        "Mechanical Keyboard RGB", "Webcam HD 1080p", "Wireless Mouse Ergonomic",
-        "Monitor Light Bar", "Desk Organizer Set", "External SSD 1TB",
-        "Phone Case MagSafe", "Screen Protector Glass", "Power Bank 20000mAh",
-        "HDMI Cable 4K", "Webcam Cover Slide", "Cable Management Clips",
-        "Keyboard Wrist Rest", "Monitor Arm Mount", "USB Hub 7-Port",
-        "Desk Mat Extended", "Webcam Ring Light"
+        {"name": "Wireless Bluetooth Headphones", "category": "Electronics", "base_price": 79.99, "avg_rating": 4.2},
+        {"name": "USB-C Charging Cable", "category": "Cables", "base_price": 12.99, "avg_rating": 3.8},
+        {"name": "Laptop Stand Adjustable", "category": "Computer Peripherals", "base_price": 34.99, "avg_rating": 4.0},
+        {"name": "Mechanical Keyboard RGB", "category": "Computer Peripherals", "base_price": 89.99, "avg_rating": 4.3},
+        {"name": "Webcam HD 1080p", "category": "Electronics", "base_price": 49.99, "avg_rating": 3.9},
+        {"name": "Wireless Mouse Ergonomic", "category": "Computer Peripherals", "base_price": 29.99, "avg_rating": 4.1},
+        {"name": "Monitor Light Bar", "category": "Lighting", "base_price": 44.99, "avg_rating": 4.0},
+        {"name": "Desk Organizer Set", "category": "Office Supplies", "base_price": 24.99, "avg_rating": 3.7},
+        {"name": "External SSD 1TB", "category": "Storage", "base_price": 99.99, "avg_rating": 4.5},
+        {"name": "Phone Case MagSafe", "category": "Mobile Accessories", "base_price": 19.99, "avg_rating": 3.6},
+        {"name": "Screen Protector Glass", "category": "Mobile Accessories", "base_price": 9.99, "avg_rating": 3.5},
+        {"name": "Power Bank 20000mAh", "category": "Electronics", "base_price": 39.99, "avg_rating": 4.2},
+        {"name": "HDMI Cable 4K", "category": "Cables", "base_price": 14.99, "avg_rating": 4.0},
+        {"name": "Webcam Cover Slide", "category": "Mobile Accessories", "base_price": 5.99, "avg_rating": 3.4},
+        {"name": "Cable Management Clips", "category": "Office Supplies", "base_price": 8.99, "avg_rating": 3.9},
+        {"name": "Keyboard Wrist Rest", "category": "Computer Peripherals", "base_price": 16.99, "avg_rating": 3.8},
+        {"name": "Monitor Arm Mount", "category": "Computer Peripherals", "base_price": 59.99, "avg_rating": 4.1},
+        {"name": "USB Hub 7-Port", "category": "Electronics", "base_price": 24.99, "avg_rating": 3.7},
+        {"name": "Desk Mat Extended", "category": "Office Supplies", "base_price": 18.99, "avg_rating": 4.0},
+        {"name": "Webcam Ring Light", "category": "Lighting", "base_price": 22.99, "avg_rating": 3.6},
     ]
-    categories = ["Electronics", "Accessories", "Computer Peripherals", "Mobile Accessories",
-                  "Office Supplies", "Cables", "Storage", "Lighting"]
     review_templates = {
         5: ["Excellent product! Exceeded my expectations.", "Best purchase I've made. Highly recommend!",
             "Perfect quality and fast shipping.", "Love it! Works exactly as described.",
@@ -43,30 +54,47 @@ def gen_ecommerce(n=2000):
             "Garbage. Requested refund immediately.",
             "Absolute junk. Avoid at all costs."]
     }
+    user_rating_tendency = {}
     out = []
     base_time = datetime(2024, 1, 1)
     for i in range(n):
-        product = random.choice(products)
-        category = random.choice(categories)
-        rating = random.choices([1,2,3,4,5], weights=[5,8,15,35,37], k=1)[0]
+        prod = random.choice(products)
+        user_id = f"buyer_{random.randint(10000, 99999)}"
+        if user_id not in user_rating_tendency:
+            user_rating_tendency[user_id] = random.gauss(0, 0.5)
+        user_bias = user_rating_tendency[user_id]
+        price = round(prod["base_price"] * random.uniform(0.8, 1.3), 2)
+        rating_base = prod["avg_rating"] + user_bias + random.gauss(0, 0.8)
+        rating = max(1, min(5, round(rating_base)))
+        if random.random() < 0.02:
+            rating = random.choice([1, 5])
         review_time = base_time + timedelta(days=random.randint(0, 365), hours=random.randint(0, 23))
-        price = round(random.uniform(5, 150), 2)
-        helpful = random.randint(0, 500)
+        verified = random.random() < (0.85 if rating >= 4 else 0.65)
+        helpful = int(random.lognormvariate(1.5, 1.0) if rating in [1, 5] else random.lognormvariate(1.0, 0.8))
+        total_votes = helpful + random.randint(0, max(1, helpful // 2))
         out.append({
             "id": f"rev_{i:06d}",
-            "product_name": product,
-            "category": category,
+            "product_name": prod["name"],
+            "category": prod["category"],
             "rating": rating,
-            "review_title": random.choice(["Great!", "Good", "Okay", "Bad", "Terrible"]),
+            "review_title": random.choice(["Excellent", "Good", "Average", "Poor", "Terrible"]),
             "review_text": random.choice(review_templates[rating]),
-            "user_id": f"buyer_{random.randint(10000, 99999)}",
-            "verified_purchase": random.random() < 0.8,
-            "helpful_votes": helpful,
-            "total_votes": helpful + random.randint(0, 100),
+            "user_id": user_id,
+            "verified_purchase": verified,
+            "helpful_votes": min(helpful, 1000),
+            "total_votes": min(total_votes, 1500),
             "review_date": review_time.isoformat(),
             "price": price,
             "brand": f"Brand_{random.randint(1, 30)}",
             "product_id": f"prod_{random.randint(1000, 9999)}",
+            "sentiment": "positive" if rating >= 4 else "negative" if rating <= 2 else "neutral",
+            "text_length": len(random.choice(review_templates[rating])),
+            "is_verified_helpful": verified and helpful > 10,
+            "helpfulness_ratio": round(helpful / max(total_votes, 1), 3),
+            "hour_of_day": review_time.hour,
+            "day_of_week": review_time.strftime("%A"),
+            "is_weekend": review_time.weekday() >= 5,
+            "price_tier": "Budget" if price < 20 else "Mid" if price < 60 else "Premium",
         })
     return out
 
