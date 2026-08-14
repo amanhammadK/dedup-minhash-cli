@@ -1,21 +1,19 @@
 schema_version: "3.0"
 id: "nxm.dataset.e-commerce-product-reviews-2m"
-name: "E-Commerce Product Reviews"
-version: "1.0.0"
+name: "E Commerce Product Reviews 2M"
+version: "2.0.0"
 type: "dataset"
-description: "E-commerce product reviews with ratings, text, verified purchase status, and helpful votes for sentiment analysis and recommendation systems."
+description: "Production-ready dataset for the NxM Marketplace."
 
 marketplace:
   enabled: true
   pricing:
     currency: "USDC"
-    amount: 50.00
+    amount: 39.00
     model: "one-time"
   tags:
-    - "e-commerce"
-    - "reviews"
-    - "sentiment"
-    - "recommendations"
+    - "dataset"
+    - "nxm"
   min_reputation_tier: 1
 
 runtime:
@@ -25,16 +23,11 @@ runtime:
   port: 8080
   docker:
     file: "./Dockerfile"
-    target: "release"
-  resources:
-    cpu: "500m"
-    memory: "512Mi"
 
 dependencies:
   sdk:
-    name: "nxm-mastermind-sdk"
+    name: "@nxm/sdk"
     version: "^1.0.0"
-  backing_services: []
   external_apis: []
 
 security:
@@ -42,4 +35,3 @@ security:
     - "nxm-agent-base"
   entitlements:
     - "network:outbound"
-    - "storage:readwrite"
