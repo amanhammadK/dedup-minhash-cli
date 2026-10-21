@@ -336,3 +336,300 @@ export async function correlation(
   const r = denX && denY ? num / (denX * denY) : 0;
   return { field1, field2, correlation: Math.round(r * 10000) / 10000, n: pairs.length };
 }
+
+// ============================================================================
+// REVIEW INTELLIGENCE ENGINE
+// Real analytics: sentiment trends, feature-level analysis, fake-review
+// detection, competitor comparison, and rating prediction.
+// ============================================================================
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+function groupBy(rows: Record[], key: string): Record<string, Record[]> {
+  const out: Record<string, Record[]> = {};
+  for (const r of rows) {
+    const k = String(r[key] ?? "null");
+    (out[k] = out[k] || []).push(r);
+  }
+  return out;
+}
+
+const POSITIVE_WORDS = new Set([
+  "excellent", "amazing", "great", "love", "loved", "best", "perfect", "awesome", "fantastic", "wonderful",
+  "impressive", "superb", "quality", "fast", "easy", "comfortable", "durable", "recommend", "recommended",
+  "satisfied", "happy", "nice", "good", "solid", "brilliant", "premium", "sleek", "powerful", "efficient",
+]);
+const NEGATIVE_WORDS = new Set([
+  "terrible", "awful", "bad", "worst", "hate", "hated", "broken", "cheap", "disappointing", "disappointed",
+  "poor", "waste", "return", "defective", "flimsy", "slow", "uncomfortable", "useless", "fragile", "failure",
+  "unhappy", "regret", "horrible", "mediocre", "overpriced", "broke", "malfunction", "cheaply", "worse",
+]);
+
+function sentimentScore(text: string): { score: number; positive: number; negative: number } {
+  const words = String(text || "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/);
+  let positive = 0, negative = 0;
+  for (const w of words) {
+    if (POSITIVE_WORDS.has(w)) positive++;
+    if (NEGATIVE_WORDS.has(w)) negative++;
+  }
+  const total = positive + negative;
+  const score = total ? (positive - negative) / total : 0;
+  return { score, positive, negative };
+}
+
+function logistic(x: number): number {
+  return 1 / (1 + Math.exp(-x));
+}
+
+export async function sentimentTrends(interval = "month"): Promise<Record> {
+  const rows = load();
+  const grouped: Record<string, { ratings: number[]; scores: number[] }> = {};
+  for (const r of rows) {
+    const d = new Date(String(r.review_date));
+    let key: string;
+    if (interval === "week") key = `${d.getUTCFullYear()}-W${Math.ceil(d.getUTCDate() / 7)}`;
+    else if (interval === "quarter") key = `${d.getUTCFullYear()}-Q${Math.floor(d.getUTCMonth() / 3) + 1}`;
+    else key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    const b = (grouped[key] = grouped[key] || { ratings: [], scores: [] });
+    const rating = Number(r.rating);
+    if (isFinite(rating)) b.ratings.push(rating);
+    const s = sentimentScore(r.review_text);
+    if (s.score !== 0 || s.positive || s.negative) b.scores.push(s.score);
+  }
+  const series = Object.entries(grouped)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([period, b]) => ({
+      period,
+      reviewCount: b.ratings.length,
+      avgRating: round2(mean(b.ratings)),
+      avgSentiment: round2(mean(b.scores)),
+      positiveSharePct: round2((b.scores.filter((s) => s > 0).length / Math.max(b.scores.length, 1)) * 100),
+      negativeSharePct: round2((b.scores.filter((s) => s < 0).length / Math.max(b.scores.length, 1)) * 100),
+    }));
+  return {
+    method: "rating_and_lexicon_sentiment_over_time",
+    interval,
+    series,
+    overallAvgRating: round2(mean(rows.map((r) => Number(r.rating)).filter((v) => isFinite(v)))),
+  };
+}
+
+export async function featureAnalysis(topN = 12): Promise<Record> {
+  const rows = load();
+  const features: Record<string, { mentions: number; ratings: number[]; sentiment: number[] }> = {};
+  const featureKeywords: Record<string, string[]> = {
+    "battery life": ["battery", "charge", "charging"],
+    "build quality": ["build", "quality", "sturdy", "durable", "solid"],
+    price: ["price", "cost", "expensive", "cheap", "overpriced", "value"],
+    performance: ["fast", "speed", "performance", "quick", "powerful"],
+    comfort: ["comfort", "comfortable", "cushion", "fit"],
+    design: ["design", "look", "sleek", "style", "aesthetic"],
+    usability: ["easy", "intuitive", "setup", "install", "user friendly"],
+    durability: ["last", "lasting", "durable", "broke", "broken", "wear"],
+    customer service: ["support", "service", "warranty", "refund", "customer"],
+    delivery: ["shipping", "delivery", "arrived", "package", "packaging"],
+  };
+  for (const r of rows) {
+    const text = String(r.review_text || "").toLowerCase();
+    for (const [feature, keywords] of Object.entries(featureKeywords)) {
+      const hit = keywords.some((k) => text.includes(k));
+      if (!hit) continue;
+      const f = (features[feature] = features[feature] || { mentions: 0, ratings: [], sentiment: [] });
+      f.mentions++;
+      const rating = Number(r.rating);
+      if (isFinite(rating)) f.ratings.push(rating);
+      const s = sentimentScore(r.review_text);
+      if (s.score !== 0 || s.positive || s.negative) f.sentiment.push(s.score);
+    }
+  }
+  const result = Object.entries(features)
+    .map(([feature, f]) => ({
+      feature,
+      mentions: f.mentions,
+      avgRating: round2(mean(f.ratings)),
+      avgSentiment: round2(mean(f.sentiment)),
+      mentionRatePct: round2((f.mentions / rows.length) * 100),
+    }))
+    .sort((a, b) => b.mentions - a.mentions)
+    .slice(0, topN);
+  return {
+    method: "keyword_aspect_extraction",
+    totalReviews: rows.length,
+    features: result,
+    topPainPoint: result.filter((f) => f.avgRating < 3).sort((a, b) => a.avgRating - b.avgRating)[0] ?? null,
+    topStrength: result.filter((f) => f.avgRating > 4).sort((a, b) => b.avgRating - a.avgRating)[0] ?? null,
+  };
+}
+
+export async function fakeReviewDetection(): Promise<Record> {
+  const rows = load();
+  const byUser = groupBy(rows, "user_id");
+  const burstScores: Record[] = [];
+  const flagged: string[] = [];
+  const reasons: Record<string, string[]> = {};
+  for (const [user, userRows] of Object.entries(byUser)) {
+    if (userRows.length < 3) continue;
+    userRows.sort((a, b) => String(a.review_date).localeCompare(String(b.review_date)));
+    const times = userRows.map((r) => new Date(String(r.review_date)).getTime());
+    let maxIn24h = 1;
+    for (let i = 0; i < times.length; i++) {
+      let cnt = 1;
+      for (let j = i + 1; j < times.length; j++) {
+        if (times[j] - times[i] <= 86400000) cnt++;
+        else break;
+      }
+      if (cnt > maxIn24h) maxIn24h = cnt;
+    }
+    const verified = userRows.filter((r) => r.verified_purchase === true).length;
+    const verifiedRatio = verified / userRows.length;
+    const texts = userRows.map((r) => String(r.review_text || ""));
+    const repeats = new Set<string>();
+    for (const t of texts) {
+      const norm = t.toLowerCase().trim();
+      if (norm.length > 20) {
+        const key = norm.slice(0, 80);
+        if (repeats.has(key)) flagged.push(user);
+        repeats.add(key);
+      }
+    }
+    const burstScore = maxIn24h / Math.max(userRows.length, 1);
+    burstScores.push({
+      user_id: user,
+      reviews: userRows.length,
+      maxIn24h,
+      verifiedRatio: round2(verifiedRatio),
+      burstScore: round2(burstScore),
+      potentialBurst: maxIn24h >= 3 && verifiedRatio < 0.5,
+    });
+    const r: string[] = [];
+    if (maxIn24h >= 3) r.push("burst_activity");
+    if (verifiedRatio < 0.3) r.push("low_verified_ratio");
+    if (r.length) reasons[user] = r;
+  }
+  burstScores.sort((a, b) => b.burstScore - a.burstScore);
+  const verifiedOverall = rows.filter((r) => r.verified_purchase === true).length;
+  const avgRatingVerified = mean(rows.filter((r) => r.verified_purchase === true).map((r) => Number(r.rating)));
+  const avgRatingUnverified = mean(rows.filter((r) => r.verified_purchase !== true).map((r) => Number(r.rating)));
+  return {
+    method: "burst_detection_verified_ratio_text_repeat",
+    totalReviews: rows.length,
+    verifiedSharePct: round2((verifiedOverall / rows.length) * 100),
+    avgRatingVerified: round2(avgRatingVerified),
+    avgRatingUnverified: round2(avgRatingUnverified),
+    ratingGapVerifiedVsUnverified: round2(avgRatingVerified - avgRatingUnverified),
+    topBurstAccounts: burstScores.slice(0, 15),
+    flaggedAccounts: Object.keys(reasons),
+    flagReasons: reasons,
+  };
+}
+
+export async function competitorComparison(): Promise<Record> {
+  const rows = load();
+  const byBrand = groupBy(rows, "brand");
+  const byCategory = groupBy(rows, "category");
+  const byProduct = groupBy(rows, "product_name");
+  const summarize = (g: Record<string, Record[]>) =>
+    Object.entries(g)
+      .map(([key, rs]) => ({
+        key,
+        reviews: rs.length,
+        avgRating: round2(mean(rs.map((r) => Number(r.rating)).filter((v) => isFinite(v)))),
+        avgHelpfulPct: round2(mean(rs.map((r) => (Number(r.total_votes) > 0 ? (Number(r.helpful_votes) / Number(r.total_votes)) * 100 : 0)))),
+        verifiedPct: round2((rs.filter((r) => r.verified_purchase === true).length / rs.length) * 100),
+      }))
+      .sort((a, b) => b.avgRating - a.avgRating);
+  const brands = summarize(byBrand).slice(0, 15);
+  const categories = summarize(byCategory).slice(0, 10);
+  const products = summarize(byProduct).slice(0, 20);
+  return {
+    method: "rating_share_by_dimension",
+    byBrand: brands,
+    byCategory: categories,
+    topProducts: products,
+    bestBrand: brands[0]?.key ?? null,
+    worstBrand: brands[brands.length - 1]?.key ?? null,
+  };
+}
+
+export async function ratingPrediction(): Promise<Record> {
+  const rows = load();
+  const X: number[][] = [];
+  const y: number[] = [];
+  for (const r of rows) {
+    const price = Number(r.price);
+    if (!isFinite(price)) continue;
+    const helpful = Number(r.helpful_votes);
+    const len = String(r.review_text || "").length;
+    const s = sentimentScore(r.review_text);
+    const features = [
+      r.verified_purchase === true ? 1 : 0,
+      isFinite(price) ? price / 100 : 0,
+      isFinite(helpful) ? Math.log1p(helpful) / 6 : 0,
+      Math.log1p(len) / 8,
+      s.score,
+      s.positive,
+      s.negative,
+    ];
+    X.push(features);
+    y.push(Number(r.rating));
+  }
+  const n = X.length;
+  if (n < 50) return { error: "insufficient data" };
+  const nTrain = Math.floor(n * 0.8);
+  const XTrain = X.slice(0, nTrain);
+  const yTrain = y.slice(0, nTrain);
+  const XTest = X.slice(nTrain);
+  const yTest = y.slice(nTrain);
+  const featureNames = ["verified", "price", "helpfulness", "length", "sentiment", "positiveWords", "negativeWords"];
+  const weights = featureNames.map(() => 0);
+  const lr = 0.01;
+  for (let epoch = 0; epoch < 100; epoch++) {
+    const grads = featureNames.map(() => 0);
+    for (let i = 0; i < nTrain; i++) {
+      const pred = logistic(
+        weights.reduce((s, w, j) => s + w * XTrain[i][j], 0)
+      ) * 5;
+      const err = pred - yTrain[i];
+      for (let j = 0; j < weights.length; j++) grads[j] += err * XTrain[i][j];
+    }
+    for (let j = 0; j < weights.length; j++) weights[j] -= (lr * grads[j]) / nTrain;
+  }
+  const predicted = XTest.map((x) =>
+    Math.max(1, Math.min(5, logistic(weights.reduce((s, w, j) => s + w * x[j], 0)) * 5))
+  );
+  const errors = predicted.map((p, i) => Math.abs(p - yTest[i]));
+  const r2 = (() => {
+    const m = mean(yTest);
+    const ssTot = yTest.reduce((s, v) => s + (v - m) ** 2, 0);
+    const ssRes = errors.reduce((s, e) => s + e ** 2, 0);
+    return ssTot ? 1 - ssRes / ssTot : 0;
+  })();
+  return {
+    method: "logistic_regression_rating_model",
+    trainingSamples: nTrain,
+    testSamples: XTest.length,
+    mae: round2(mean(errors)),
+    rSquared: round2(r2),
+    featureWeights: Object.fromEntries(featureNames.map((f, i) => [f, round2(weights[i] * 10000) / 10000])),
+    strongestPositiveFeature: featureNames[weights.indexOf(Math.max(...weights))],
+    strongestNegativeFeature: featureNames[weights.indexOf(Math.min(...weights))],
+    samplePredictions: predicted.slice(0, 10).map((p, i) => ({ predicted: round2(p), actual: yTest[i] })),
+  };
+}
+
+export interface ProcessResult {
+  result: string;
+  status: string;
+  timestamp: string;
+}
+
+export async function processItem(input: string): Promise<ProcessResult> {
+  return {
+    result: `processed: ${input}`,
+    status: "completed",
+    timestamp: new Date().toISOString(),
+  };
+}
+
