@@ -1,319 +1,227 @@
-# E-Commerce Product Reviews 2M
+# dedup-minhash-cli
 
-[![TypeScript](https://img.shields.io/badge/typescript-5.0+-3178C6.svg?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-3776AB.svg?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/downloads/)
-[![Pandas](https://img.shields.io/badge/pandas-2.0+-150458.svg?style=for-the-badge&logo=pandas&logoColor=white)](https://pandas.pydata.org/)
-[![License](https://img.shields.io/badge/license-commercial-FF6B6B.svg?style=for-the-badge)](LICENSE)
+Pure-Python MinHash and Locality-Sensitive Hashing (LSH) CLI for exact and near-duplicate text deduplication, duplicate cluster inspection, and train/eval contamination detection on JSONL, CSV/TSV, and TXT datasets.
 
-> E-commerce review intelligence platform with 2M+ product reviews, sentiment trends, feature-level analysis, fake review detection, and rating prediction.
-
----
-
-## Overview
-
-E-Commerce Product Reviews 2M is a comprehensive review analytics platform built on a dataset of 2,000,000+ product reviews. It provides sentiment trend analysis, feature-level insights, fake review detection, competitor comparison, and rating prediction -- all accessible through a TypeScript core API with MCP server integration.
-
-### Key Features
-
-- **2M+ Reviews** -- Large-scale e-commerce review dataset
-- **Sentiment Trend Analysis** -- Weekly sentiment shifts and category breakdowns
-- **Feature-Level Analysis** -- Product feature sentiment drivers (positive/negative)
-- **Fake Review Detection** -- Multi-signal fraud scoring (duplicate text, burst users, engagement)
-- **Competitor Comparison** -- Category-level rating and sentiment benchmarking
-- **Rating Prediction** -- Ridge regression model with R-squared evaluation
-- **MCP Server** -- Tool-based access for AI agent workflows
-- **Query Engine** -- Filter, sort, and paginate across all reviews
-
----
+Runtime uses the Python 3.10+ standard library only (zero third-party runtime dependencies). Hashing uses BLAKE2b 64-bit shingle digests and seeded universal hash permutations over the Mersenne prime `2^61 - 1`, guaranteeing identical output across processes, machines, and Python runs.
 
 ## Architecture
 
+```text
+  JSONL / CSV / TXT Corpus
+             |
+             v
+  +-------------------------+
+  | Normalization & SHA-256 | ---> O(n) exact duplicate grouping
+  +-------------------------+
+             | unique normalized representatives
+             v
+  +-------------------------+
+  | Word / Char n-gram      | ---> deterministic 64-bit BLAKE2b shingles
+  | Shingling               |
+  +-------------------------+
+             |
+             v
+  +-------------------------+
+  | Seeded MinHash          | ---> k universal-hash permutations (mod 2^61 - 1)
+  +-------------------------+
+             |
+             v
+  +-------------------------+
+  | LSH Banding Index       | ---> auto-optimized (bands, rows) S-curve buckets
+  +-------------------------+
+             | candidate pairs
+             v
+  +-------------------------+
+  | Exact Jaccard Check +   | ---> dedup output | cluster report | leakage gate
+  | Union-Find Clustering   |
+  +-------------------------+
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│                     Client Applications                           │
-│                  (API / MCP / Analytics)                          │
-└───────────────────────────┬──────────────────────────────────────┘
-                            │
-┌───────────────────────────▼──────────────────────────────────────┐
-│                     MCP Server (stdio)                            │
-│                   src/mcpServer.ts                                │
-└───────────────────────────┬──────────────────────────────────────┘
-                            │
-┌───────────────────────────▼──────────────────────────────────────┐
-│           Review Intelligence Engine (src/core.ts)                │
-│                                                                   │
-│  ┌────────────────────────────────────────────────────────────┐  │
-│  │  Data Layer                                                 │  │
-│  │  ├── JSON Dataset (2M+ reviews)                             │  │
-│  │  ├── Query Engine (filter, sort, paginate)                  │  │
-│  │  └── Statistics (numeric + categorical)                     │  │
-│  └────────────────────────────────────────────────────────────┘  │
-│                                                                   │
-│  ┌────────────────────────────────────────────────────────────┐  │
-│  │  Analytics Modules                                          │  │
-│  │  ├── Sentiment Trends (weekly, by category)                 │  │
-│  │  ├── Feature-Level Analysis (unigrams + bigrams)            │  │
-│  │  ├── Fake Review Detection (multi-signal scoring)           │  │
-│  │  ├── Competitor Comparison (category benchmarking)          │  │
-│  │  └── Rating Prediction (ridge regression)                   │  │
-│  └────────────────────────────────────────────────────────────┘  │
-└──────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## Dataset Schema
-
-| Field | Type | Description |
-|---|---|---|
-| `id` | string | Review ID |
-| `product_id` | string | Product identifier |
-| `user_id` | string | Reviewer identifier |
-| `category` string | Product category |
-| `rating` | number | 1-5 star rating |
-| `review_text` | string | Full review text |
-| `review_date` | string | Review timestamp |
-| `verified_purchase` | boolean | Verified buyer |
-| `helpful_votes` | number | Helpful upvotes |
-| `total_votes` | number | Total votes |
-| `price` | number | Product price |
-
----
 
 ## Installation
 
-### From Source
+Install directly from GitHub:
 
 ```bash
-git clone https://github.com/amanhammadK/e-commerce-product-reviews-2m.git
-cd e-commerce-product-reviews-2m
-
-# TypeScript
-npm install
-
-# Python
-python -m venv venv
-source venv/bin/activate   # Windows: venv\Scripts\activate
-pip install -r requirements.txt
+pip install git+https://github.com/amanhammadK/dedup-minhash-cli.git
 ```
 
-### Docker
+For local development with lint and test tools:
 
 ```bash
-docker build -t e-commerce-reviews:latest .
-docker run -p 8080:8080 e-commerce-reviews:latest
+git clone https://github.com/amanhammadK/dedup-minhash-cli.git
+cd dedup-minhash-cli
+pip install -e ".[dev]"
 ```
-
----
 
 ## Quick Start
 
-### TypeScript API
-
-```typescript
-import { sentimentTrends, featureLevelAnalysis, fakeReviewDetection } from "./src/core";
-
-// Sentiment trend analysis
-const trends = await sentimentTrends();
-console.log(trends.sentimentDistribution);
-console.log(trends.sentimentShift);
-
-// Feature-level insights
-const features = await featureLevelAnalysis();
-console.log(features.positiveDrivers);
-console.log(features.negativeDrivers);
-
-// Fake review detection
-const fraud = await fakeReviewDetection();
-console.log(`${fraud.flaggedReviews} flagged out of ${fraud.totalReviews}`);
-```
-
-### CLI
+### 1. Deduplicate a JSONL corpus
 
 ```bash
-npm start
+dedup-minhash dedup train_raw.jsonl -o train_clean.jsonl \
+  --text-field text \
+  --threshold 0.8 \
+  --ngram-size 5 \
+  --num-perm 128 \
+  --keep longest \
+  --removed-out removed.jsonl
 ```
 
----
+Sample output:
 
-## API Reference
-
-### `sentimentTrends()`
-
-Weekly sentiment trends and category-level breakdowns.
-
-**Returns:**
-
-```typescript
-{
-  totalReviews: number;
-  sentimentDistribution: {
-    positive: number;
-    neutral: number;
-    negative: number;
-  };
-  positiveSharePct: number;
-  avgRating: number;
-  weeklyTrend: Array<{
-    week: string;
-    reviews: number;
-    avgRating: number;
-    positiveSharePct: number;
-    negativeSharePct: number;
-  }>;
-  sentimentShift: {
-    direction: "improving" | "declining" | "stable";
-    positiveShareDeltaPct: number;
-  } | null;
-  byCategory: Array<{
-    category: string;
-    reviews: number;
-    avgRating: number;
-    positiveSharePct: number;
-  }>;
-}
+```text
+Deduplication Summary
+  Total documents:       10000
+  Kept documents:        8412
+  Removed duplicates:    1588 (15.88%)
+    Exact duplicates:    942
+    Near duplicates:     646
+  Duplicate clusters:    1124
+  Empty documents:       0
+  LSH candidates tested: 819
+  LSH configuration:     bands=14, rows=9, num_perm=128, threshold=0.8
+  Output written to:     train_clean.jsonl
 ```
 
-### `featureLevelAnalysis()`
-
-Unigram and bigram feature sentiment analysis.
-
-**Returns:**
-
-```typescript
-{
-  featureCount: number;
-  positiveDrivers: Array<{
-    feature: string;
-    mentions: number;
-    avgRating: number;
-    sentiment: "positive" | "negative" | "neutral";
-    topCategories: string[];
-  }>;
-  negativeDrivers: Array<{...}>;
-  mostMentioned: Array<{...}>;
-  byCategoryTopFeatures: Record<string, Array<{...}>>;
-}
-```
-
-### `fakeReviewDetection()`
-
-Multi-signal fake review identification.
-
-| Signal | Score | Description |
-|---|---|---|
-| `duplicate_text` | +1.5 | Same text appears 2-5 times |
-| `unverified_positive` | +1.5 | 4-5 star without verified purchase |
-| `suspiciously_low_engagement` | +1.0 | 5 star with 0 votes |
-| `user_single_product_burst` | +1.5 | 8+ reviews for single product |
-
-**Returns:**
-
-```typescript
-{
-  totalReviews: number;
-  flaggedReviews: number;
-  flaggedSharePct: number;
-  duplicateTextTemplates: Array<{text: string, occurrences: number}>;
-  burstUserAccounts: Array<{user: string, reviews: number}>;
-  topFlagged: Array<{id: string, score: number, reasons: string[]}>;
-}
-```
-
-### `competitorComparison(params?)`
-
-Category-level rating and sentiment benchmarking.
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `params.groupBy` | `string` | `"category"` | Grouping field |
-
-### `ratingPrediction()`
-
-Ridge regression rating prediction model.
-
-**Returns:**
-
-```typescript
-{
-  method: "multivariate_linear_regression";
-  samples: number;
-  coefficients: Record<string, number>;
-  topDrivers: Array<{feature: string, coefficient: number}>;
-  rSquared: number;
-  mae: number;
-  baseline: {strategy: string, mae: number};
-  modelImprovementOverBaselinePct: number;
-}
-```
-
-### `query(filters, limit, offset, sortBy?, sortDir?)`
-
-General-purpose review querying.
-
-### `stats(fields?)`
-
-Descriptive statistics for numeric and categorical fields.
-
----
-
-## Feature Engineering
-
-The rating prediction model uses these features:
-
-| Feature | Type | Description |
-|---|---|---|
-| `verified` | binary | Verified purchase (0/1) |
-| `text_length` | normalized | Review length (0-1 scale) |
-| `helpful_ratio` | ratio | helpful_votes / total_votes |
-| `premium` | binary | Price >= $60 |
-| `mid` | binary | Price $20-$60 |
-
----
-
-## Testing
+### 2. Inspect duplicate clusters
 
 ```bash
-npm test
-pytest tests/ -v
+dedup-minhash clusters corpus.jsonl --threshold 0.8 --include-text
 ```
 
----
+Sample output:
 
-## Project Structure
+```text
+Duplicate Cluster Report
+  Total documents:       500
+  Clusters found:        2
+  Clustered documents:   5
+  LSH candidates tested: 4
+  LSH configuration:     bands=14, rows=9, num_perm=128, threshold=0.8
 
-```
-e-commerce-product-reviews-2m/
-├── src/
-│   ├── core.ts              # Review intelligence engine (414 lines)
-│   ├── index.ts             # Entry point
-│   ├── mcpServer.ts         # MCP server
-│   └── validation.ts        # Input validation
-├── data/
-│   └── dataset.json         # 2M+ review records
-├── scripts/                 # Data generation scripts
-├── tests/                   # Test suite
-├── requirements.txt
-├── Dockerfile
-└── README.md
+Cluster #0 (size=3, rep=doc-12 [idx=12]):
+  [REP  ] idx=12 id=doc-12 jaccard=1.0000 | Distributed transformer training on large web scrapes...
+  [EXACT] idx=84 id=doc-84 jaccard=1.0000 | Distributed transformer training on large web scrapes...
+  [NEAR ] idx=191 id=doc-191 jaccard=0.8636 | Distributed transformer training on large web scrapes...
 ```
 
----
+### 3. Check train/eval split contamination (LLM benchmark hygiene)
 
-## Contributing
+Detect exact and near-duplicate overlap between a training split and an evaluation split, optionally writing a decontaminated eval file and failing CI with exit code `2` when contamination is found:
 
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
+```bash
+dedup-minhash check-leakage train.jsonl test.jsonl \
+  --threshold 0.75 \
+  --ngram-size 5 \
+  --clean-eval-out test_decontaminated.jsonl \
+  --fail-on-leakage
+```
 
----
+Sample output:
+
+```text
+Cross-Split Contamination Report
+  Train documents:       50000
+  Eval documents:        1000
+  Contaminated eval:     14 (1.40%)
+    Exact matches:       6
+    Near matches:        8
+  Clean eval documents:  986
+  LSH candidates tested: 39
+  LSH configuration:     bands=18, rows=7, num_perm=128, threshold=0.75
+
+Contamination Matches:
+  [EXACT] eval=q-042 (idx=42) <- train=tr-18904 (idx=18904) jaccard=1.0000
+  [NEAR ] eval=q-117 (idx=117) <- train=tr-09412 (idx=9412) jaccard=0.8421
+```
+
+### 4. Inspect LSH banding S-curve probabilities
+
+```bash
+dedup-minhash estimate --threshold 0.8 --num-perm 128
+```
+
+Sample output:
+
+```text
+LSH Banding Parameter Estimate
+  Target threshold:  0.8000
+  Permutations:      128 (used: 126)
+  Bands x Rows:      14 x 9
+  Inflection (1/b)^(1/r): 0.7459
+  P(candidate | s=0.80): 0.8670
+
+  Jaccard   P(candidate)   Curve
+    0.50         0.0270    #
+    0.70         0.4382    ###########
+    0.80         0.8670    #####################
+    0.90         0.9990    ########################
+```
+
+## Subcommands and Flags
+
+### Subcommands
+
+| Subcommand | Purpose |
+| --- | --- |
+| `dedup INPUT -o OUTPUT` | Remove exact and near-duplicate records while preserving corpus order and schema. |
+| `clusters INPUT` | Report connected duplicate clusters in `text`, `json`, or `jsonl` format. |
+| `check-leakage TRAIN EVAL` | Check for exact and near-duplicate overlap from `TRAIN` into `EVAL`, with optional CI exit gate and clean eval export. |
+| `estimate` | Compute optimal `(bands, rows)` and candidate hit probabilities across Jaccard similarities. |
+
+### Key Options
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-t, --threshold FLOAT` | `0.8` | Jaccard similarity threshold in `(0, 1]`. |
+| `-n, --ngram-size INT` | `5` | Word or character n-gram shingle length. |
+| `--shingle-mode {word,char}` | `word` | Shingle tokenization unit. |
+| `-p, --num-perm INT` | `128` | Number of MinHash permutations. |
+| `--bands INT` / `--rows INT` | auto | Explicit LSH bands and rows (`bands * rows <= num_perm`). Auto-optimized if omitted. |
+| `--seed INT` | `42` | Seed for deterministic universal hash permutations. |
+| `--no-normalize` | off | Keep original casing, Unicode form, and internal spacing. |
+| `--strip-punctuation` | off | Remove punctuation tokens during normalization and shingling. |
+| `--no-verify` | off | Use MinHash estimated Jaccard instead of exact shingle Jaccard verification. |
+| `--exact-only` | off | Skip MinHash LSH and match normalized SHA-256 digests only. |
+| `-f, --format {auto,jsonl,csv,txt}` | `auto` | Input format (inferred from file extension by default). |
+| `--text-field NAME` | `text` | JSONL key (supports dot paths like `meta.body`) or CSV column name. |
+| `--id-field NAME` | `id`/index | Optional JSONL key or CSV column name for document identifiers. |
+| `--skip-malformed` | off | Skip malformed JSONL/CSV rows instead of aborting. |
+| `--keep {first,longest,shortest}` | `first` | Representative kept per cluster (`dedup` and `clusters`). |
+| `--removed-out PATH` | none | Write removed duplicate audit records as JSONL (`dedup`). |
+| `--clean-eval-out PATH` | none | Write decontaminated evaluation split (`check-leakage`). |
+| `--fail-on-leakage` | off | Exit with code `2` if any eval contamination is detected (`check-leakage`). |
+| `--max-leakage-rate FLOAT` | none | Exit with code `2` if contamination rate exceeds the threshold (`check-leakage`). |
+
+### Exit Codes
+
+- `0`: Success (and within any configured leakage limit).
+- `1`: Invalid arguments, missing file, schema mismatch, or malformed input.
+- `2`: Contamination detected above limit in `check-leakage`.
+
+## Python API
+
+```python
+from dedup_minhash import Document, MinHashConfig, check_leakage, deduplicate_documents
+
+docs = [
+    Document(index=0, doc_id="a", text="deterministic minhash deduplication for llm corpora", raw={}),
+    Document(index=1, doc_id="b", text="deterministic minhash deduplication for llm datasets", raw={}),
+]
+config = MinHashConfig(threshold=0.6, ngram_size=3, num_perm=128, seed=42)
+result = deduplicate_documents(docs, config, keep="first")
+print(result.kept_count, result.removed_count)
+```
+
+## Development and Testing
+
+```bash
+ruff format --check src tests
+ruff check src tests
+pytest -q
+python -m dedup_minhash --help
+```
 
 ## License
 
-Commercial License. See [LICENSE](LICENSE) for details.
-
----
-
-<p align="center"><i>E-Commerce Product Reviews 2M -- Enterprise Review Intelligence v1.0.0</i></p>
+MIT License. See [LICENSE](LICENSE).
